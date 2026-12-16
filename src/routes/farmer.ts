@@ -20,10 +20,32 @@ const createListingSchema = z.object({
   lotQuantity: z.string().min(1, 'Lot quantity is required'),
   packaging: z.string().default('50kg PP Bags'),
   harvestDate: z.string().default('Current Season Harvest'),
+  listingType: z.enum(['ready', 'ready_from']).default('ready'),
+  readyFromDate: z.string().optional(),
   moistureOrSpecs: z.string().default('Machine Sortex Cleaned'),
   verifiedGrade: z.string().default('APEDA AUDITED GRADE 1'),
   image: z.string().default('preset-steam-sona'),
   status: z.enum(['Available', 'Sold', 'Under Inspection']).default('Available')
+});
+
+// GET /api/farmer/orders - Farmer-facing view of orders: only quantity/order details, no buyer details
+farmerRouter.get('/orders', (_req: Request, res: Response) => {
+  const orders = db.getOrders();
+  const stripped = orders.map((o: any) => ({
+    id: o.id,
+    orderId: o.orderId,
+    commodityName: o.commodityName,
+    volume: o.volume,
+    bagSize: o.bagSize,
+    items: Array.isArray(o.items) ? o.items.map((i: any) => ({
+      name: i.name,
+      quantity: i.quantity,
+      selectedSize: i.selectedSize,
+    })) : [],
+    status: o.status,
+    createdAt: o.createdAt,
+  }));
+  res.json({ success: true, total: stripped.length, data: stripped });
 });
 
 // GET /api/farmer/listings - Real-time community mandi produce listings
@@ -63,6 +85,8 @@ farmerRouter.post('/listings', (req: Request, res: Response) => {
     lotQuantity: result.data.lotQuantity,
     packaging: result.data.packaging,
     harvestDate: result.data.harvestDate,
+    listingType: result.data.listingType,
+    readyFromDate: result.data.readyFromDate,
     moistureOrSpecs: result.data.moistureOrSpecs,
     verifiedGrade: result.data.verifiedGrade,
     image: result.data.image,

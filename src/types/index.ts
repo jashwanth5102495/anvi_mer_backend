@@ -132,6 +132,8 @@ export interface FarmerListing {
   lotQuantity: string;
   packaging: string;
   harvestDate: string;
+  listingType: 'ready' | 'ready_from';
+  readyFromDate?: string;
   moistureOrSpecs: string;
   verifiedGrade: string;
   image: string;
