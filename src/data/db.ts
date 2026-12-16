@@ -269,91 +269,11 @@ const INITIAL_COMMODITIES: Commodity[] = [
 // Production standard: No hardcoded demo users. Only admin-provisioned live accounts.
 const INITIAL_USERS: MobileAppUser[] = [];
 
-const INITIAL_FARMER_LISTINGS: FarmerListing[] = [
-  {
-    id: 'farm-prod-1',
-    farmerId: 'usr_farmer_01',
-    farmerName: 'Rameshwar Patil',
-    farmLocation: 'Solapur Orchard Cluster, Maharashtra',
-    mandiHub: 'Solapur APMC Hub',
-    cropName: 'Export Bhagwa Ruby Pomegranates',
-    variety: 'Bhagwa · Brix 16.5°+ High Sweetness',
-    category: 'fruits',
-    askingPrice: '₹115 / kg',
-    askingPriceUnit: '₹115 / kg',
-    priceUsd: '$1.38 / kg',
-    mandiBenchmark: '₹108 / kg',
-    priceTrend: '+6.4% above mandi MSP',
-    lotQuantity: '15 Metric Tons',
-    packaging: 'Export CFB Master Boxes (5kg Net)',
-    harvestDate: 'Fresh Harvest · Current Season',
-    moistureOrSpecs: 'Arils: Deep Ruby Red · Foam Net Wrapped',
-    verifiedGrade: 'GLOBALG.A.P. CERTIFIED',
-    image: 'preset-pom',
-    status: 'Available',
-    rfqCount: 4,
-    createdAt: new Date(Date.now() - 24 * 3600000).toISOString()
-  },
-  {
-    id: 'farm-prod-2',
-    farmerId: 'usr_farmer_01',
-    farmerName: 'Srinivasa Rao',
-    farmLocation: 'Bellary & Kurnool Belt, AP / Karnataka',
-    mandiHub: 'Kurnool APMC Grain Yard',
-    cropName: 'Sona Masoori Steam Rice (Paddy Lot)',
-    variety: '5.20mm Sortex Clean · Low Broken',
-    category: 'rice',
-    askingPrice: '₹4,150 / Quintal',
-    askingPriceUnit: '₹4,150 / Quintal',
-    priceUsd: '$498 / MT',
-    mandiBenchmark: '₹3,920 / Quintal',
-    priceTrend: '+5.8% above mandi MSP',
-    lotQuantity: '40 Metric Tons',
-    packaging: '50kg Moisture Barrier PP Bags',
-    harvestDate: 'Aged Silo Lot · Moisture 12.2%',
-    moistureOrSpecs: 'Machine Sortex · Moisture ≤ 12.5%',
-    verifiedGrade: 'APEDA SORTEX GRADE 1',
-    image: 'preset-steam-sona',
-    status: 'Available',
-    rfqCount: 7,
-    createdAt: new Date(Date.now() - 12 * 3600000).toISOString()
-  }
-];
+const INITIAL_FARMER_LISTINGS: FarmerListing[] = [];
 
-const INITIAL_CONTAINERS: Record<string, ContainerTracking> = {
-  'AM-8840': {
-    containerId: 'AM-8840',
-    commodity: '1x40ft HC Traditional 1121 Basmati Rice',
-    volume: '26 MT',
-    pol: 'Mundra Port (INMUN1), India',
-    pod: 'Jebel Ali Port (AEJEA), Dubai, UAE',
-    status: 'In Transit',
-    vesselName: 'MSC ARINA / Voyage 2603W',
-    eta: 'Transit Ready (~4-6 Days)',
-    progressPercent: 68,
-    coordinates: {
-      lat: 23.456,
-      lng: 62.891
-    },
-    lastUpdated: new Date().toISOString()
-  },
-  'AM-7721': {
-    containerId: 'AM-7721',
-    commodity: '1x40ft Reefer Fresh G4 Green Chilly',
-    volume: '18 MT',
-    pol: 'JNPT Nhava Sheva (INNSA), India',
-    pod: 'Rotterdam Port (NLRTM), Netherlands',
-    status: 'In Transit',
-    vesselName: 'MAERSK MC-KINNEY MOLLER',
-    eta: 'ETA: 14 Days',
-    progressPercent: 42,
-    coordinates: {
-      lat: 12.789,
-      lng: 48.213
-    },
-    lastUpdated: new Date().toISOString()
-  }
-};
+
+const INITIAL_CONTAINERS: Record<string, ContainerTracking> = {};
+
 
 class DatabaseService {
   private data: DatabaseSchema;
