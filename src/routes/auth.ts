@@ -129,8 +129,8 @@ authRouter.post('/login', (req: Request, res: Response) => {
 
   // Support Web Admin Login directly
   const loginEmail = (email || identifier || userId || '').trim().toLowerCase();
-  if (loginEmail === 'admin@anvimercantile.com') {
-    if (password === 'AdminPass123!') {
+  if (loginEmail === 'admin' || loginEmail === 'admin@anvimercantile.com') {
+    if (password === 'admin123') {
       return res.json({
         success: true,
         data: {
