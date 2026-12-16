@@ -88,7 +88,7 @@ ordersRouter.get('/', (_req: Request, res: Response) => {
 });
 
 // POST: Create Proforma Quote Request / Container Booking / Mobile App Checkout
-ordersRouter.post('/', (req: Request, res: Response) => {
+ordersRouter.post('/', async (req: Request, res: Response) => {
   const parseResult = createOrderSchema.safeParse(req.body);
 
   if (!parseResult.success) {
@@ -142,7 +142,7 @@ ordersRouter.post('/', (req: Request, res: Response) => {
         { key: 'creditReport', label: 'Credit Report (Dun & Bradstreet number)' }
       ];
       for (const { key, label } of requiredDocLabels) {
-        const doc = makeDocument(label, uploaded[key], REQUIRED_ORDER_DOCS.some(d => d.key === key));
+        const doc = await makeDocument(label, uploaded[key], REQUIRED_ORDER_DOCS.some(d => d.key === key));
         if (doc) orderDocuments[key] = doc;
       }
     } catch (err: any) {
@@ -196,23 +196,32 @@ ordersRouter.get('/:id', (req: Request, res: Response) => {
 
 // PUT /:id/status - Update order status (Approve proforma, confirm procurement, dispatch, etc.)
 ordersRouter.put('/:id/status', (req: Request, res: Response) => {
-  const { status, rejectionReason } = req.body;
+  const { status, rejectionReason, stageIndex, stage } = req.body;
   const allowed = ['PENDING_REVIEW', 'PROFORMA_ISSUED', 'CONFIRMED', 'DISPATCHED', 'CANCELLED'];
-  if (!allowed.includes(status)) {
-    return res.status(400).json({
-      success: false,
-      message: `Invalid order status. Allowed: ${allowed.join(', ')}`
-    });
-  }
 
-  const updates: any = { status };
-  if (status === 'CONFIRMED') {
+  const updates: any = {};
+  if (typeof stageIndex === 'number') {
+    const bounded = Math.max(0, Math.min(12, Math.floor(stageIndex)));
+    updates.stageIndex = bounded;
+    if (stage) updates.status = String(stage);
+    else if (status && allowed.includes(status)) updates.status = status;
+  } else if (status) {
+    if (!allowed.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid order status. Allowed: ${allowed.join(', ')}`
+      });
+    }
+    updates.status = status;
+  }
+  if (updates.status === 'CONFIRMED') {
     updates.confirmedAt = new Date().toISOString();
     updates.rejectionReason = undefined;
   }
-  if (status === 'CANCELLED' && rejectionReason) {
+  if (updates.status === 'CANCELLED' && rejectionReason) {
     updates.rejectionReason = String(rejectionReason);
   }
+  if (!updates.status) updates.status = status || 'PENDING_REVIEW';
 
   const updated = db.updateOrder(req.params.id, updates);
 

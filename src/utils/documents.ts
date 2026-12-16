@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { DocumentFile } from '../types/index.js';
+import { storageService } from '../services/storage.service.js';
 
 export interface DocumentInput {
   fileName?: string;
@@ -14,7 +15,7 @@ export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024; // 8 MB per file
  * Convert an uploaded document payload (data URL or raw base64) into a stored DocumentFile.
  * Throws an Error with a user-readable message when the file is missing or too large.
  */
-export function makeDocument(label: string, input: DocumentInput | undefined, required = true): DocumentFile | undefined {
+export async function makeDocument(label: string, input: DocumentInput | undefined, required = true): Promise<DocumentFile | undefined> {
   if (!input || (!input.dataUrl && !input.data)) {
     if (required) throw new Error(`${label} is required.`);
     return undefined;
@@ -35,18 +36,34 @@ export function makeDocument(label: string, input: DocumentInput | undefined, re
     throw new Error(`${label} is not a valid file.`);
   }
 
-  const size = Buffer.from(base64, 'base64').length;
+  const buffer = Buffer.from(base64, 'base64');
+  const size = buffer.length;
   if (size > MAX_DOCUMENT_BYTES) {
     throw new Error(`${label} is too large. Maximum size is 8 MB.`);
   }
 
+  const id = `doc_${crypto.randomUUID()}`;
+  const fileName = (input.fileName || `${label}.pdf`).slice(0, 160);
+  const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  let storageKey: string | undefined;
+  if (storageService.isConfigured()) {
+    try {
+      storageKey = await storageService.upload(`documents/${id}/${safeName}`, buffer, mimeType);
+    } catch (err) {
+      console.warn('[DOCUMENTS] MinIO upload failed, falling back to inline storage:', err);
+      storageKey = undefined;
+    }
+  }
+
   return {
-    id: `doc_${crypto.randomUUID()}`,
+    id,
     label,
-    fileName: (input.fileName || `${label}.pdf`).slice(0, 160),
+    fileName,
     mimeType,
     size,
-    data: base64,
+    data: storageKey ? '' : base64,
+    storageKey,
     uploadedAt: new Date().toISOString()
   };
 }

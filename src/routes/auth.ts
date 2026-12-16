@@ -31,7 +31,7 @@ const registerBuyerSchema = z.object({
 });
 
 // Buyer self-registration with KYC documents. Admin must approve before login.
-authRouter.post('/register-buyer', (req: Request, res: Response) => {
+authRouter.post('/register-buyer', async (req: Request, res: Response) => {
   const parsed = registerBuyerSchema.safeParse(req.body);
   if (!parsed.success) {
     const fieldErrors = parsed.error.flatten().fieldErrors;
@@ -54,11 +54,11 @@ authRouter.post('/register-buyer', (req: Request, res: Response) => {
   let documents: Record<string, DocumentFile>;
   try {
     documents = {
-      companyRegistration: makeDocument('Company Registration Certificate', body.documents.companyRegistration, true) as DocumentFile,
-      taxId: makeDocument('Tax ID (GST/VAT/EIN/TIN)', body.documents.taxId, true) as DocumentFile,
-      directorPassport: makeDocument('Director / Owner Passport Copy', body.documents.directorPassport, true) as DocumentFile,
-      iecCode: makeDocument('IEC Code (Import Export Code)', body.documents.iecCode, true) as DocumentFile,
-      addressProof: makeDocument('Proof of Company Address', body.documents.addressProof, true) as DocumentFile
+      companyRegistration: (await makeDocument('Company Registration Certificate', body.documents.companyRegistration, true)) as DocumentFile,
+      taxId: (await makeDocument('Tax ID (GST/VAT/EIN/TIN)', body.documents.taxId, true)) as DocumentFile,
+      directorPassport: (await makeDocument('Director / Owner Passport Copy', body.documents.directorPassport, true)) as DocumentFile,
+      iecCode: (await makeDocument('IEC Code (Import Export Code)', body.documents.iecCode, true)) as DocumentFile,
+      addressProof: (await makeDocument('Proof of Company Address', body.documents.addressProof, true)) as DocumentFile
     };
   } catch (err: any) {
     return res.status(400).json({ success: false, message: err?.message || 'Document upload failed.' });

@@ -35,7 +35,8 @@ export interface DocumentFile {
   fileName: string;
   mimeType: string;
   size: number;
-  data: string; // base64 encoded file bytes
+  data: string; // base64 encoded file bytes (empty when stored in MinIO)
+  storageKey?: string; // MinIO object key when stored in MinIO
   uploadedAt: string;
 }
 
@@ -85,7 +86,8 @@ export interface OrderRequest {
   documents?: Record<string, DocumentFile>;
   confirmedAt?: string;
   rejectionReason?: string;
-  status: 'PENDING_REVIEW' | 'PROFORMA_ISSUED' | 'CONFIRMED' | 'DISPATCHED' | 'CANCELLED';
+  stageIndex?: number;
+  status: 'PENDING_REVIEW' | 'PROFORMA_ISSUED' | 'CONFIRMED' | 'DISPATCHED' | 'CANCELLED' | string;
   createdAt: string;
 }
 
