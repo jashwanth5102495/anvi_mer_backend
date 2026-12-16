@@ -209,7 +209,13 @@ adminRouter.get(['/stats', '/mobile-stats'], (_req: Request, res: Response) => {
   });
 });
 
-// GET /api/admin/farmer-listings - Real-time produce listings from farmers// GET /api/admin/farmer-listings - Real-time produce listings from farmers
+// TEMPORARY: clear all transactional data (users, orders, listings, containers). Keep commodities.
+adminRouter.post('/reset-data', (_req: Request, res: Response) => {
+  db.clearAllData();
+  res.json({ success: true, message: 'All data cleared (commodities kept).' });
+});
+
+// GET /api/admin/farmer-listings - Real-time produce listings from farmers// GET /api/admin/farmer-listings - Real-time produce listings from farmers// GET /api/admin/farmer-listings - Real-time produce listings from farmers
 adminRouter.get('/farmer-listings', (_req: Request, res: Response) => {
   res.json({
     success: true,
