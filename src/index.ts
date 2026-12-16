@@ -7,6 +7,7 @@ import { ordersRouter } from './routes/orders.js';
 import { trackingRouter } from './routes/tracking.js';
 import { authRouter } from './routes/auth.js';
 import { adminRouter } from './routes/admin.js';
+import { documentsRouter } from './routes/documents.js';
 import { farmerRouter } from './routes/farmer.js';
 import { whatsappRouter } from './routes/whatsapp.js';
 import { cronService } from './services/cron.service.js';
@@ -35,7 +36,8 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept']
 }));
-app.use(express.json());
+// Documents (base64) are sent in JSON bodies, so allow larger payloads
+app.use(express.json({ limit: '100mb' }));
 
 // Railway Required Health Check Route
 app.get('/health', (_req: Request, res: Response) => {
@@ -72,6 +74,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/farmer', farmerRouter);
 app.use('/api/whatsapp', whatsappRouter);
+app.use('/api/documents', documentsRouter);
 app.use('/api', whatsappRouter); // For /api/v1/tenants/...
 
 app.use('/api/v1/commodities', commoditiesRouter);
@@ -81,6 +84,7 @@ app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/admin', adminRouter);
 app.use('/api/v1/farmer', farmerRouter);
 app.use('/api/v1/whatsapp', whatsappRouter);
+app.use('/api/v1/documents', documentsRouter);
 
 // Start Server
 app.listen(PORT, '0.0.0.0', () => {

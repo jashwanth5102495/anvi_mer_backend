@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import pg from 'pg';
-import { Commodity, ContainerTracking, OrderRequest, MobileAppUser, FarmerListing, AdminMobileStats } from '../types/index.js';
+import { Commodity, ContainerTracking, OrderRequest, MobileAppUser, FarmerListing, AdminMobileStats, DocumentFile } from '../types/index.js';
 
 const { Pool } = pg;
 const __filename = fileURLToPath(import.meta.url);
@@ -682,11 +682,14 @@ class DatabaseService {
     return newOrder;
   }
 
-  public updateOrderStatus(id: string, status: OrderRequest['status']): OrderRequest | null {
+  public updateOrder(id: string, updates: Partial<OrderRequest>): OrderRequest | null {
     const orderIndex = this.data.orders.findIndex(o => o.id === id || o.orderId === id);
     if (orderIndex === -1) return null;
 
-    this.data.orders[orderIndex].status = status;
+    this.data.orders[orderIndex] = {
+      ...this.data.orders[orderIndex],
+      ...updates
+    };
     const updated = this.data.orders[orderIndex];
     this.saveData();
 
@@ -698,6 +701,27 @@ class DatabaseService {
     }
 
     return updated;
+  }
+
+  public updateOrderStatus(id: string, status: OrderRequest['status']): OrderRequest | null {
+    return this.updateOrder(id, { status });
+  }
+
+  // --- DOCUMENT LOOKUP (buyer KYC docs + order compliance docs) ---
+  public getDocument(docId: string): DocumentFile | undefined {
+    for (const user of this.data.users) {
+      if (!user.documents) continue;
+      for (const key of Object.keys(user.documents)) {
+        if (user.documents[key]?.id === docId) return user.documents[key];
+      }
+    }
+    for (const order of this.data.orders) {
+      if (!order.documents) continue;
+      for (const key of Object.keys(order.documents)) {
+        if (order.documents[key]?.id === docId) return order.documents[key];
+      }
+    }
+    return undefined;
   }
 
   public deleteOrder(id: string): boolean {

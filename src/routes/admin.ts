@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { db } from '../data/db.js';
+import { sanitizeUser } from '../utils/documents.js';
+import { whatsappService } from '../services/whatsapp.service.js';
 
 export const adminRouter = Router();
 
@@ -32,10 +34,10 @@ adminRouter.get('/mobile-users', (req: Request, res: Response) => {
     total: users.length,
     buyersCount: stats.buyersCount,
     farmersCount: stats.farmersCount,
-    data: users.map(({ password, ...safeUser }) => ({
-      ...safeUser,
+    data: users.map((u) => ({
+      ...sanitizeUser(u),
       maskedPassword: '•'.repeat(8),
-      rawPasswordForAdmin: password // Allows Admin to view & copy credentials for provisioned user
+      rawPasswordForAdmin: u.password // Allows Admin to view & copy credentials for provisioned user
     }))
   });
 });
@@ -132,6 +134,70 @@ adminRouter.delete('/mobile-users/:id', (req: Request, res: Response) => {
   res.json({
     success: true,
     message: `Account "${id}" deleted successfully.`
+  });
+});
+
+// GET /api/admin/buyer-applications - Buyer self-registration applications with KYC documents
+adminRouter.get('/buyer-applications', (req: Request, res: Response) => {
+  const statusFilter = String(req.query.status || 'ALL').toUpperCase();
+  let buyers = db.getUsers('buyer');
+
+  if (statusFilter === 'PENDING') {
+    buyers = buyers.filter(b => b.verificationStatus === 'PENDING' || b.status === 'PENDING_APPROVAL');
+  } else if (statusFilter === 'APPROVED') {
+    buyers = buyers.filter(b => b.status === 'ACTIVE' && (b.verificationStatus === 'APPROVED' || !b.verificationStatus));
+  } else if (statusFilter === 'REJECTED') {
+    buyers = buyers.filter(b => b.verificationStatus === 'REJECTED' || b.status === 'REJECTED');
+  }
+
+  const stats = db.getStats();
+  res.json({
+    success: true,
+    total: buyers.length,
+    buyersCount: stats.buyersCount,
+    data: buyers.map(b => sanitizeUser(b))
+  });
+});
+
+// POST /api/admin/buyer-applications/:id/approve - Approve a buyer account
+adminRouter.post('/buyer-applications/:id/approve', (req: Request, res: Response) => {
+  const user = db.getUserById(req.params.id);
+  if (!user || user.role !== 'buyer') {
+    return res.status(404).json({ success: false, message: 'Buyer application not found.' });
+  }
+
+  const updated = db.updateUser(user.id, {
+    status: 'ACTIVE',
+    verificationStatus: 'APPROVED',
+    verificationReason: undefined,
+    approvedAt: new Date().toISOString()
+  });
+
+  res.json({
+    success: true,
+    message: `Buyer account "${user.companyName}" (${user.userId}) approved. The buyer can now log in.`,
+    data: updated ? sanitizeUser(updated) : null
+  });
+});
+
+// POST /api/admin/buyer-applications/:id/reject - Reject a buyer account with reason
+adminRouter.post('/buyer-applications/:id/reject', (req: Request, res: Response) => {
+  const user = db.getUserById(req.params.id);
+  if (!user || user.role !== 'buyer') {
+    return res.status(404).json({ success: false, message: 'Buyer application not found.' });
+  }
+
+  const reason = String(req.body?.reason || 'Documents did not meet verification requirements.').trim();
+  const updated = db.updateUser(user.id, {
+    status: 'REJECTED',
+    verificationStatus: 'REJECTED',
+    verificationReason: reason
+  });
+
+  res.json({
+    success: true,
+    message: `Buyer application "${user.companyName}" (${user.userId}) rejected.`,
+    data: updated ? sanitizeUser(updated) : null
   });
 });
 

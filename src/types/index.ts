@@ -29,6 +29,16 @@ export interface ContainerTracking {
   lastUpdated: string;
 }
 
+export interface DocumentFile {
+  id: string;
+  label: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  data: string; // base64 encoded file bytes
+  uploadedAt: string;
+}
+
 export interface OrderRequest {
   id: string;
   orderId?: string;
@@ -58,6 +68,23 @@ export interface OrderRequest {
   assignedContainer?: string;
   userRole?: 'buyer' | 'farmer';
   notes?: string;
+  // Buyer order compliance details
+  consigneeName?: string;
+  consigneeAddress?: string;
+  consigneePhone?: string;
+  consigneeEmail?: string;
+  notifyParty?: string;
+  warehouseAddress?: string;
+  paymentTerms?: string;
+  incoterms?: string;
+  demurrageTerms?: string;
+  jurisdiction?: string;
+  destinationAddress?: string;
+  deliveryContact?: string;
+  buyerNotes?: string;
+  documents?: Record<string, DocumentFile>;
+  confirmedAt?: string;
+  rejectionReason?: string;
   status: 'PENDING_REVIEW' | 'PROFORMA_ISSUED' | 'CONFIRMED' | 'DISPATCHED' | 'CANCELLED';
   createdAt: string;
 }
@@ -73,7 +100,13 @@ export interface MobileAppUser {
   phone: string;
   destinationPort: string; // Destination Port for buyer, or Mandi Hub for farmer
   mandiLocation?: string; // Specific APMC Mandi for farmers
-  status: 'ACTIVE' | 'SUSPENDED';
+  country?: string;
+  status: 'ACTIVE' | 'SUSPENDED' | 'PENDING_APPROVAL' | 'REJECTED';
+  verificationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  verificationReason?: string;
+  registrationSource?: 'ADMIN' | 'SELF';
+  documents?: Record<string, DocumentFile>;
+  approvedAt?: string;
   assignedContainer?: string;
   allocatedCommodities?: string[];
   createdAt: string;

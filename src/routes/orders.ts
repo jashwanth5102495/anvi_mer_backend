@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { db } from '../data/db.js';
 import { whatsappService } from '../services/whatsapp.service.js';
+import { makeDocument, sanitizeOrder } from '../utils/documents.js';
+import { DocumentFile } from '../types/index.js';
 
 export const ordersRouter = Router();
 
@@ -24,15 +26,64 @@ const createOrderSchema = z.object({
   paymentMethod: z.string().optional(),
   assignedContainer: z.string().optional(),
   userRole: z.enum(['buyer', 'farmer']).optional(),
-  notes: z.string().optional()
+  notes: z.string().optional(),
+  destinationAddress: z.string().optional(),
+  deliveryContact: z.string().optional(),
+  buyerNotes: z.string().optional(),
+  // Order compliance / shipping details
+  consigneeName: z.string().optional(),
+  consigneeAddress: z.string().optional(),
+  consigneePhone: z.string().optional(),
+  consigneeEmail: z.string().optional(),
+  notifyParty: z.string().optional(),
+  warehouseAddress: z.string().optional(),
+  paymentTerms: z.string().optional(),
+  incoterms: z.string().optional(),
+  demurrageTerms: z.string().optional(),
+  jurisdiction: z.string().optional(),
+  orderDocuments: z.record(z.any()).optional()
 });
+
+const REQUIRED_ORDER_FIELDS: Array<{ key: keyof typeof orderFieldLabels; label: string }> = [
+  { key: 'consigneeName', label: 'Consignee legal name' },
+  { key: 'consigneeAddress', label: 'Consignee address' },
+  { key: 'consigneePhone', label: 'Consignee phone' },
+  { key: 'consigneeEmail', label: 'Consignee email' },
+  { key: 'notifyParty', label: 'Notify party at destination port' },
+  { key: 'warehouseAddress', label: 'Destination port and warehouse address' },
+  { key: 'paymentTerms', label: 'Payment terms' },
+  { key: 'incoterms', label: 'Delivery terms (Incoterms)' },
+  { key: 'demurrageTerms', label: 'Demurrage terms' },
+  { key: 'jurisdiction', label: 'Jurisdiction' }
+];
+
+const orderFieldLabels = {
+  consigneeName: '',
+  consigneeAddress: '',
+  consigneePhone: '',
+  consigneeEmail: '',
+  notifyParty: '',
+  warehouseAddress: '',
+  paymentTerms: '',
+  incoterms: '',
+  demurrageTerms: '',
+  jurisdiction: ''
+};
+
+const REQUIRED_ORDER_DOCS: Array<{ key: string; label: string }> = [
+  { key: 'bankDetails', label: 'Bank Details (Cancelled Cheque / Bank Letter)' },
+  { key: 'bankReference', label: 'Bank Reference Letter / Trade References' },
+  { key: 'purchaseOrder', label: 'Signed Purchase Order' },
+  { key: 'salesContract', label: 'Signed Sales Contract' }
+];
 
 // GET: List all orders
 ordersRouter.get('/', (_req: Request, res: Response) => {
+  const orders = db.getOrders();
   res.json({
     success: true,
-    total: db.getOrders().length,
-    data: db.getOrders()
+    total: orders.length,
+    data: orders.map(o => sanitizeOrder(o))
   });
 });
 
@@ -48,8 +99,61 @@ ordersRouter.post('/', (req: Request, res: Response) => {
   }
 
   const orderData = parseResult.data;
+  const isFarmerOrder = orderData.userRole === 'farmer';
+  let orderDocuments: Record<string, DocumentFile> = {};
+
+  if (!isFarmerOrder) {
+    // Buyer orders: only approved buyers can place orders, and order documents are mandatory
+    const buyer = orderData.buyerId ? db.getUserById(orderData.buyerId) : undefined;
+    if (!buyer || buyer.role !== 'buyer') {
+      return res.status(403).json({
+        success: false,
+        message: 'Please log in with an approved buyer account to place an order.'
+      });
+    }
+    if (buyer.status !== 'ACTIVE' || (buyer.verificationStatus && buyer.verificationStatus !== 'APPROVED')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your buyer account is not approved yet. You can place orders after admin approval.'
+      });
+    }
+
+    const missingFields = REQUIRED_ORDER_FIELDS
+      .filter(({ key }) => !String(orderData[key as keyof typeof orderData] || '').trim())
+      .map(({ label }) => label);
+
+    const uploaded = orderData.orderDocuments || {};
+    const missingDocs = REQUIRED_ORDER_DOCS
+      .filter(({ key }) => !uploaded[key] || !uploaded[key]?.dataUrl)
+      .map(({ label }) => label);
+
+    if (missingFields.length > 0 || missingDocs.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Order cannot be confirmed. Missing details: ${[...missingFields, ...missingDocs].join(', ')}.`,
+        missingFields,
+        missingDocuments: missingDocs
+      });
+    }
+
+    try {
+      const requiredDocLabels: Array<{ key: string; label: string }> = [
+        ...REQUIRED_ORDER_DOCS,
+        { key: 'creditReport', label: 'Credit Report (Dun & Bradstreet number)' }
+      ];
+      for (const { key, label } of requiredDocLabels) {
+        const doc = makeDocument(label, uploaded[key], REQUIRED_ORDER_DOCS.some(d => d.key === key));
+        if (doc) orderDocuments[key] = doc;
+      }
+    } catch (err: any) {
+      return res.status(400).json({ success: false, message: err?.message || 'Order document upload failed.' });
+    }
+  }
+
   const newOrder = db.createOrder({
     ...orderData,
+    orderDocuments: undefined,
+    documents: orderDocuments,
     commodityName: orderData.commodityName || (orderData.items && orderData.items.length > 0 ? orderData.items.map((i: any) => i.name).join(', ') : 'Wholesale Commodity Lot'),
     volume: orderData.volume || `${(orderData.items?.length || 1) * 20} MT FCL`,
     destinationPort: orderData.destinationPort || 'Jebel Ali Port (Dubai, UAE)',
@@ -59,7 +163,7 @@ ordersRouter.post('/', (req: Request, res: Response) => {
     contactPhone: orderData.contactPhone || '+971 50 884 1029',
     totalAmount: orderData.totalAmount || 101.00,
     status: 'PENDING_REVIEW'
-  });
+  } as any);
 
   // Dispatch automated WhatsApp alert to +91 8328246413
   whatsappService.sendOrderAlert(newOrder, 'default', '8328246413').catch((err) => {
@@ -69,7 +173,7 @@ ordersRouter.post('/', (req: Request, res: Response) => {
   res.status(201).json({
     success: true,
     message: 'Order Placed Successfully! Synced to Anvi Mercantile Admin Desk in Real-Time.',
-    data: newOrder
+    data: sanitizeOrder(newOrder)
   });
 });
 
@@ -86,14 +190,31 @@ ordersRouter.get('/:id', (req: Request, res: Response) => {
 
   res.json({
     success: true,
-    data: order
+    data: sanitizeOrder(order)
   });
 });
 
-// PUT /:id/status - Update order status (Approve proforma, confirm, etc.)
+// PUT /:id/status - Update order status (Approve proforma, confirm procurement, dispatch, etc.)
 ordersRouter.put('/:id/status', (req: Request, res: Response) => {
-  const { status } = req.body;
-  const updated = db.updateOrderStatus(req.params.id, status);
+  const { status, rejectionReason } = req.body;
+  const allowed = ['PENDING_REVIEW', 'PROFORMA_ISSUED', 'CONFIRMED', 'DISPATCHED', 'CANCELLED'];
+  if (!allowed.includes(status)) {
+    return res.status(400).json({
+      success: false,
+      message: `Invalid order status. Allowed: ${allowed.join(', ')}`
+    });
+  }
+
+  const updates: any = { status };
+  if (status === 'CONFIRMED') {
+    updates.confirmedAt = new Date().toISOString();
+    updates.rejectionReason = undefined;
+  }
+  if (status === 'CANCELLED' && rejectionReason) {
+    updates.rejectionReason = String(rejectionReason);
+  }
+
+  const updated = db.updateOrder(req.params.id, updates);
 
   if (!updated) {
     return res.status(404).json({
@@ -104,8 +225,10 @@ ordersRouter.put('/:id/status', (req: Request, res: Response) => {
 
   res.json({
     success: true,
-    message: `Order "${req.params.id}" status updated to ${status}.`,
-    data: updated
+    message: status === 'CONFIRMED'
+      ? `Order "${req.params.id}" confirmed. Procurement started.`
+      : `Order "${req.params.id}" status updated to ${status}.`,
+    data: sanitizeOrder(updated)
   });
 });
 
