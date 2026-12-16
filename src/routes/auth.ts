@@ -94,6 +94,69 @@ authRouter.post('/register-buyer', async (req: Request, res: Response) => {
   });
 });
 
+// Farmer self-registration with farm details. Admin must approve before login.
+const registerFarmerSchema = z.object({
+  userId: z.string().min(3, 'User ID must be at least 3 characters').max(40).trim(),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  farmName: z.string().min(2, 'Farm / FPO name is required'),
+  contactName: z.string().min(2, 'Contact person name is required'),
+  email: z.string().email('Valid email address is required'),
+  phone: z.string().min(6, 'Phone number is required'),
+  country: z.string().min(2, 'Country is required'),
+  farmLocation: z.string().min(2, 'Farm location is required'),
+  mandiHub: z.string().min(2, 'Mandi hub is required')
+});
+
+authRouter.post('/register-farmer', async (req: Request, res: Response) => {
+  const parsed = registerFarmerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const fieldErrors = parsed.error.flatten().fieldErrors;
+    return res.status(400).json({
+      success: false,
+      message: 'Please complete all required fields.',
+      errors: fieldErrors
+    });
+  }
+
+  const body = parsed.data;
+  const existing = db.getUserByLogin(body.userId) || db.getUserByLogin(body.email);
+  if (existing) {
+    return res.status(409).json({
+      success: false,
+      message: `An account with User ID "${body.userId}" or email "${body.email}" already exists.`
+    });
+  }
+
+  const newUser = db.createUser({
+    userId: body.userId,
+    password: body.password,
+    role: 'farmer',
+    companyName: body.farmName,
+    contactName: body.contactName,
+    email: body.email.toLowerCase(),
+    phone: body.phone,
+    country: body.country,
+    destinationPort: body.mandiHub,
+    mandiLocation: body.farmLocation,
+    status: 'PENDING_APPROVAL',
+    verificationStatus: 'PENDING',
+    registrationSource: 'SELF',
+    assignedContainer: undefined,
+    allocatedCommodities: []
+  });
+
+  res.status(201).json({
+    success: true,
+    message: 'Farmer account application submitted. Anvi Mercantile admin will verify and approve your account.',
+    data: {
+      id: newUser.id,
+      userId: newUser.userId,
+      status: newUser.status,
+      verificationStatus: newUser.verificationStatus
+    }
+  });
+});
+
 // Check buyer application status while the buyer waits for admin approval
 // Requires the buyer's User ID and password so only the applicant can check it.
 authRouter.post('/buyer-status', (req: Request, res: Response) => {

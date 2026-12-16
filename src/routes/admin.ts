@@ -203,6 +203,70 @@ adminRouter.post('/buyer-applications/:id/reject', (req: Request, res: Response)
   });
 });
 
+// GET /api/admin/farmer-applications - Farmer self-registration applications
+adminRouter.get('/farmer-applications', (req: Request, res: Response) => {
+  const statusFilter = String(req.query.status || 'ALL').toUpperCase();
+  let farmers = db.getUsers('farmer');
+
+  if (statusFilter === 'PENDING') {
+    farmers = farmers.filter(f => f.verificationStatus === 'PENDING' || f.status === 'PENDING_APPROVAL');
+  } else if (statusFilter === 'APPROVED') {
+    farmers = farmers.filter(f => f.status === 'ACTIVE' && (f.verificationStatus === 'APPROVED' || !f.verificationStatus));
+  } else if (statusFilter === 'REJECTED') {
+    farmers = farmers.filter(f => f.verificationStatus === 'REJECTED' || f.status === 'REJECTED');
+  }
+
+  const stats = db.getStats();
+  res.json({
+    success: true,
+    total: farmers.length,
+    farmersCount: stats.farmersCount,
+    data: farmers.map(f => sanitizeUser(f))
+  });
+});
+
+// POST /api/admin/farmer-applications/:id/approve - Approve a farmer account
+adminRouter.post('/farmer-applications/:id/approve', (req: Request, res: Response) => {
+  const user = db.getUserById(req.params.id);
+  if (!user || user.role !== 'farmer') {
+    return res.status(404).json({ success: false, message: 'Farmer application not found.' });
+  }
+
+  const updated = db.updateUser(user.id, {
+    status: 'ACTIVE',
+    verificationStatus: 'APPROVED',
+    verificationReason: undefined,
+    approvedAt: new Date().toISOString()
+  });
+
+  res.json({
+    success: true,
+    message: `Farmer account "${user.companyName}" (${user.userId}) approved. The farmer can now log in.`,
+    data: updated ? sanitizeUser(updated) : null
+  });
+});
+
+// POST /api/admin/farmer-applications/:id/reject - Reject a farmer account with reason
+adminRouter.post('/farmer-applications/:id/reject', (req: Request, res: Response) => {
+  const user = db.getUserById(req.params.id);
+  if (!user || user.role !== 'farmer') {
+    return res.status(404).json({ success: false, message: 'Farmer application not found.' });
+  }
+
+  const reason = String(req.body?.reason || 'Documents did not meet verification requirements.').trim();
+  const updated = db.updateUser(user.id, {
+    status: 'REJECTED',
+    verificationStatus: 'REJECTED',
+    verificationReason: reason
+  });
+
+  res.json({
+    success: true,
+    message: `Farmer application "${user.companyName}" (${user.userId}) rejected.`,
+    data: updated ? sanitizeUser(updated) : null
+  });
+});
+
 // GET /api/admin/stats and /api/admin/mobile-stats - Overview statistics
 adminRouter.get(['/stats', '/mobile-stats'], (_req: Request, res: Response) => {
   res.json({
