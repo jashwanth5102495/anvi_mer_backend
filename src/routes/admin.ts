@@ -217,12 +217,6 @@ adminRouter.get('/farmer-listings', (_req: Request, res: Response) => {
   });
 });
 
-// POST /api/admin/reset-data - Clear all buyer/farmer accounts, orders and listings (one-time reset)
-adminRouter.post('/reset-data', (_req: Request, res: Response) => {
-  db.clearAllData();
-  res.json({ success: true, message: 'All data cleared.' });
-});
-
 // DELETE /api/admin/farmer-listings/:id - Admin remove farmer product from mobile app
 adminRouter.delete('/farmer-listings/:id', (req: Request, res: Response) => {
   const { id } = req.params;
