@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { db } from '../data/db.js';
 import { sanitizeUser } from '../utils/documents.js';
 import { whatsappService } from '../services/whatsapp.service.js';
+import PDFDocument from 'pdfkit';
+import { storageService } from '../services/storage.service.js';
 
 export const adminRouter = Router();
 
@@ -231,4 +233,126 @@ adminRouter.delete('/farmer-listings/:id', (req: Request, res: Response) => {
     success: true,
     message: `Product "${id}" successfully removed from mobile app & database.`
   });
+});
+
+// GET /api/admin/buyer-applications/:id/pdf - Download a complete PDF of a buyer application (details + documents)
+adminRouter.get('/buyer-applications/:id/pdf', async (req: Request, res: Response) => {
+  const user = db.getUserById(req.params.id);
+  if (!user || user.role !== 'buyer') {
+    return res.status(404).json({ success: false, message: 'Buyer application not found.' });
+  }
+
+  try {
+    // Fetch full bytes for each document (MinIO or inline base64)
+    const fetched: Array<{ key: string; doc: any; buffer?: Buffer }> = [];
+    if (user.documents) {
+      for (const key of Object.keys(user.documents)) {
+        const d = user.documents[key];
+        if (!d) continue;
+        let buffer: Buffer | undefined;
+        try {
+          if (d.storageKey && storageService.isConfigured()) {
+            const { stream } = await storageService.getStream(d.storageKey);
+            const chunks: Buffer[] = [];
+            await new Promise<void>((resolve, reject) => {
+              stream.on('data', (c: any) => chunks.push(Buffer.from(c)));
+              stream.on('end', () => resolve());
+              stream.on('error', reject);
+            });
+            buffer = Buffer.concat(chunks);
+          } else if (d.data) {
+            buffer = Buffer.from(d.data, 'base64');
+          }
+        } catch (e) {
+          console.warn('[ADMIN PDF] Failed to fetch document bytes:', e);
+        }
+        fetched.push({ key, doc: d, buffer });
+      }
+    }
+
+    const pdfBuffer = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      const pdf = new PDFDocument({ margin: 40, size: 'A4' });
+      pdf.on('data', (c: any) => chunks.push(Buffer.from(c)));
+      pdf.on('end', () => resolve(Buffer.concat(chunks)));
+      pdf.on('error', reject);
+
+      // Header
+      pdf.fillColor('#EA580C').fontSize(20).text('ANVI MERCANTILE PVT. LTD.', { align: 'center' });
+      pdf.fillColor('#64748B').fontSize(10).text('Buyer Application & KYC Report', { align: 'center' });
+      pdf.moveDown(0.5);
+      pdf.strokeColor('#E2E8F0').lineWidth(1).moveTo(40, pdf.y).lineTo(555, pdf.y).stroke();
+      pdf.moveDown(1);
+
+      pdf.fillColor('#0F172A').fontSize(14).text('Buyer Details', { underline: true });
+      pdf.moveDown(0.3);
+      const rows: Array<[string, any]> = [
+        ['Company Name', user.companyName],
+        ['User ID', user.userId],
+        ['Contact Person', user.contactName],
+        ['Email', user.email],
+        ['Phone', user.phone],
+        ['Country', user.country || '—'],
+        ['Destination Port', user.destinationPort || '—'],
+        ['Status', user.status],
+        ['Verification Status', user.verificationStatus || '—'],
+        ['Registration Source', user.registrationSource === 'SELF' ? 'Self registered' : 'Created by admin'],
+        ['Registered At', user.createdAt ? new Date(user.createdAt).toLocaleString() : '—'],
+        ['Approved At', user.approvedAt ? new Date(user.approvedAt).toLocaleString() : '—'],
+        ['Rejection Reason', user.verificationReason || '—'],
+      ];
+      pdf.fontSize(10).fillColor('#1E293B');
+      for (const [k, v] of rows) {
+        pdf.font('Helvetica-Bold').text(`${k}: `, { continued: true });
+        pdf.font('Helvetica').text(String(v ?? '—'));
+      }
+      pdf.moveDown(1);
+
+      pdf.fillColor('#0F172A').fontSize(14).text('KYC Documents', { underline: true });
+      pdf.moveDown(0.3);
+      if (fetched.length === 0) {
+        pdf.fontSize(10).fillColor('#64748B').text('No documents uploaded.');
+      } else {
+        for (const { doc: d, buffer } of fetched) {
+          pdf.font('Helvetica-Bold').fontSize(11).fillColor('#0F172A').text(d.label);
+          pdf.font('Helvetica').fontSize(9).fillColor('#475569');
+          pdf.text(`File: ${d.fileName} · Type: ${d.mimeType} · Size: ${Math.max(1, Math.round((d.size || 0) / 1024))} KB`);
+          pdf.text(`Uploaded: ${d.uploadedAt ? new Date(d.uploadedAt).toLocaleString() : '—'}`);
+          if (buffer && d.mimeType && String(d.mimeType).startsWith('image/')) {
+            try {
+              pdf.image(buffer, { fit: [220, 160] });
+              pdf.moveDown(0.3);
+            } catch (e) {
+              pdf.fillColor('#B91C1C').text('Could not embed image.');
+            }
+          } else if (buffer && d.mimeType === 'application/pdf') {
+            pdf.fillColor('#64748B').text('(PDF document — view separately via document link)');
+          }
+          pdf.moveDown(0.6);
+          if (pdf.y > 700) pdf.addPage();
+        }
+      }
+
+      pdf.moveDown(0.5);
+      pdf.fillColor('#0F172A').fontSize(12).text('Document Links (for viewing):', { underline: true });
+      pdf.fontSize(9).fillColor('#2563EB');
+      for (const { doc: d } of fetched) {
+        pdf.text(`${d.label}: /api/documents/${d.id}`);
+      }
+
+      pdf.moveDown(1);
+      pdf.fillColor('#94A3B8').fontSize(8).text('Generated by Anvi Admin Desk · Confidential', { align: 'center' });
+
+      pdf.end();
+    });
+
+    const safeCompany = (user.companyName || 'buyer').replace(/[^a-zA-Z0-9._-]/g, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Buyer_Application_${safeCompany}_${user.id}.pdf"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    return res.send(pdfBuffer);
+  } catch (err: any) {
+    console.error('[ADMIN PDF] generation failed:', err);
+    return res.status(500).json({ success: false, message: err?.message || 'PDF generation failed.' });
+  }
 });
