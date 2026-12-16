@@ -740,6 +740,19 @@ class DatabaseService {
     return false;
   }
 
+  public clearAllData(): void {
+    this.data.users = [];
+    this.data.orders = [];
+    this.data.farmerListings = [];
+    this.data.containers = {};
+    this.saveData();
+    if (pool && pgConnected) {
+      pool.query('DELETE FROM anvi_orders').catch(err => console.error('[DB] clear orders error:', err));
+      pool.query('DELETE FROM anvi_farmer_listings').catch(err => console.error('[DB] clear listings error:', err));
+      pool.query('DELETE FROM anvi_mobile_users').catch(err => console.error('[DB] clear users error:', err));
+    }
+  }
+
   // --- CONTAINER TRACKINGS ---
   public getContainers(): Record<string, ContainerTracking> {
     return this.data.containers;
