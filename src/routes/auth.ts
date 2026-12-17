@@ -12,6 +12,295 @@ const registerDocumentSchema = z.object({
   dataUrl: z.string().min(10, 'Document file is required')
 });
 
+function toSessionUser(user: any) {
+  return {
+    id: user.id,
+    userId: user.userId,
+    role: user.role,
+    companyName: user.companyName,
+    contactName: user.contactName,
+    email: user.email,
+    phone: user.phone,
+    destinationPort: user.destinationPort,
+    mandiLocation: user.mandiLocation || user.destinationPort,
+    assignedContainer: user.assignedContainer,
+    allocatedCommodities: user.allocatedCommodities,
+    country: user.country,
+    status: user.status,
+    verificationStatus: user.verificationStatus || 'APPROVED',
+    registrationSource: user.registrationSource || 'ADMIN',
+    approvedAt: user.approvedAt,
+    verificationReason: user.verificationReason
+  };
+}
+
+function sessionToken(userId: string) {
+  return `anvi-jwt-${Buffer.from(userId).toString('base64')}-${Date.now()}`;
+}
+
+// In-memory OTP store keyed by normalized phone digits
+const otpStore = new Map<string, { code: string; expiresAt: number; attempts: number }>();
+
+function normalizePhone(raw: string) {
+  return String(raw || '').replace(/\D/g, '');
+}
+
+function phonesMatch(a: string, b: string) {
+  const x = normalizePhone(a);
+  const y = normalizePhone(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  return x.length >= 10 && y.length >= 10 && x.slice(-10) === y.slice(-10);
+}
+
+async function sendOtpSms(phone: string, code: string) {
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  const from = process.env.TWILIO_PHONE_NUMBER;
+  if (!sid || !token || !from) return false;
+  try {
+    const body = new URLSearchParams({
+      To: phone.startsWith('+') ? phone : `+${phone}`,
+      From: from,
+      Body: `Your Anvi Mercantile verification code is ${code}. It expires in 5 minutes.`
+    });
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: body.toString()
+    });
+    return res.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+function findBuyerByPhone(phone: string) {
+  const buyers = db.getUsers('buyer');
+  return buyers.find((u) => phonesMatch(u.phone || '', phone));
+}
+
+function uniqueUserId(base: string) {
+  let candidate = base;
+  let i = 1;
+  while (db.getUserByLogin(candidate)) {
+    candidate = `${base}${i}`;
+    i += 1;
+  }
+  return candidate;
+}
+
+// POST /auth/otp/send - Send a login OTP to a mobile number
+// If Twilio env vars are configured, the code is sent by SMS.
+// Otherwise the code is returned in the response so the app can show it.
+authRouter.post('/otp/send', async (req: Request, res: Response) => {
+  const phoneRaw = String(req.body?.phone || '').trim();
+  const digits = normalizePhone(phoneRaw);
+  if (digits.length < 8 || digits.length > 15) {
+    return res.status(400).json({ success: false, message: 'Please enter a valid mobile number.' });
+  }
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  otpStore.set(digits, { code, expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0 });
+  const smsSent = await sendOtpSms(`+${digits}`, code);
+  res.json({
+    success: true,
+    smsSent,
+    message: smsSent ? 'OTP sent to your mobile number.' : 'OTP generated. SMS is not configured.',
+    ...(smsSent ? {} : { devCode: code })
+  });
+});
+
+// POST /auth/otp/verify - Verify the OTP and log in (creates a basic buyer if new)
+authRouter.post('/otp/verify', (req: Request, res: Response) => {
+  const phoneRaw = String(req.body?.phone || '').trim();
+  const code = String(req.body?.code || '').trim();
+  const digits = normalizePhone(phoneRaw);
+  const entry = otpStore.get(digits);
+  if (!entry) {
+    return res.status(400).json({ success: false, message: 'Please request an OTP first.' });
+  }
+  if (Date.now() > entry.expiresAt) {
+    otpStore.delete(digits);
+    return res.status(400).json({ success: false, message: 'OTP expired. Please request a new code.' });
+  }
+  entry.attempts += 1;
+  if (entry.attempts > 5) {
+    otpStore.delete(digits);
+    return res.status(429).json({ success: false, message: 'Too many attempts. Please request a new OTP.' });
+  }
+  if (code !== entry.code) {
+    return res.status(401).json({ success: false, message: 'Incorrect OTP. Please check the code and try again.' });
+  }
+  otpStore.delete(digits);
+
+  let user = findBuyerByPhone(phoneRaw);
+  if (user && user.role !== 'buyer') {
+    return res.status(403).json({ success: false, message: 'This mobile number belongs to a farmer account. Please use the Farmer app.' });
+  }
+  if (!user) {
+    const baseId = `buyer${digits.slice(-6)}`;
+    const userId = uniqueUserId(baseId);
+    user = db.createUser({
+      userId,
+      password: `otp-${Math.random().toString(36).slice(2)}-${Date.now()}`,
+      role: 'buyer',
+      companyName: 'New Buyer',
+      contactName: 'Buyer',
+      email: `${userId}@buyer.anvi.app`,
+      phone: `+${digits}`,
+      country: '',
+      destinationPort: '',
+      status: 'ACTIVE',
+      verificationStatus: 'UNVERIFIED',
+      registrationSource: 'OTP',
+      allocatedCommodities: []
+    });
+  }
+  if (user.status === 'SUSPENDED') {
+    return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact Anvi Mercantile admin.' });
+  }
+  const updated = db.updateUser(user.id, { lastLoginAt: new Date().toISOString(), phone: user.phone || `+${digits}` }) || user;
+  res.json({
+    success: true,
+    message: `Welcome, ${updated.contactName || updated.companyName}!`,
+    token: sessionToken(updated.userId),
+    user: toSessionUser(updated)
+  });
+});
+
+// POST /auth/google - Log in with a Google ID token (verifies with Google tokeninfo)
+authRouter.post('/google', async (req: Request, res: Response) => {
+  const idToken = String(req.body?.idToken || '').trim();
+  if (!idToken) {
+    return res.status(400).json({ success: false, message: 'Google ID token is required.' });
+  }
+  try {
+    const tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+    const info: any = await tokenRes.json().catch(() => null);
+    if (!tokenRes.ok || !info?.email) {
+      return res.status(401).json({ success: false, message: 'Google sign-in could not be verified. Please try again.' });
+    }
+    if (info.email_verified === 'false') {
+      return res.status(401).json({ success: false, message: 'Your Google email is not verified.' });
+    }
+    const allowedAud = String(process.env.GOOGLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (allowedAud.length > 0 && !allowedAud.includes(String(info.aud || ''))) {
+      return res.status(401).json({ success: false, message: 'Google sign-in client does not match this app.' });
+    }
+    const email = String(info.email).toLowerCase();
+    const googleId = String(info.sub || '');
+    let user = db.getUsers('buyer').find((u) => (googleId && u.googleId === googleId) || (u.email || '').toLowerCase() === email);
+    if (!user) {
+      const baseId = email.split('@')[0].replace(/[^a-z0-9._-]/gi, '').slice(0, 24) || 'buyer';
+      const userId = uniqueUserId(baseId.length >= 3 ? baseId : `buyer${baseId}`);
+      user = db.createUser({
+        userId,
+        password: `google-${Math.random().toString(36).slice(2)}-${Date.now()}`,
+        role: 'buyer',
+        companyName: 'New Buyer',
+        contactName: String(info.name || info.given_name || 'Buyer'),
+        email,
+        phone: '',
+        country: '',
+        destinationPort: '',
+        status: 'ACTIVE',
+        verificationStatus: 'UNVERIFIED',
+        registrationSource: 'GOOGLE',
+        googleId,
+        allocatedCommodities: []
+      });
+    }
+    if (user.status === 'SUSPENDED') {
+      return res.status(403).json({ success: false, message: 'Your account is suspended. Please contact Anvi Mercantile admin.' });
+    }
+    const updated = db.updateUser(user.id, { lastLoginAt: new Date().toISOString(), googleId: googleId || user.googleId }) || user;
+    res.json({
+      success: true,
+      message: `Welcome, ${updated.contactName || updated.companyName}!`,
+      token: sessionToken(updated.userId),
+      user: toSessionUser(updated)
+    });
+  } catch (e) {
+    res.status(500).json({ success: false, message: 'Could not reach Google sign-in. Please try again.' });
+  }
+});
+
+// POST /auth/complete-buyer-profile - Logged-in unverified buyer submits profile + KYC for verification
+const completeProfileSchema = z.object({
+  userId: z.string().min(1, 'User ID is required'),
+  companyName: z.string().min(2, 'Company name is required'),
+  contactName: z.string().min(2, 'Contact person name is required'),
+  email: z.string().email('Valid email address is required'),
+  phone: z.string().min(6, 'Phone number is required'),
+  country: z.string().min(2, 'Country is required'),
+  destinationPort: z.string().min(2, 'Destination port is required'),
+  documents: z.object({
+    companyRegistration: registerDocumentSchema,
+    taxId: registerDocumentSchema,
+    directorPassport: registerDocumentSchema,
+    iecCode: registerDocumentSchema,
+    addressProof: registerDocumentSchema
+  })
+});
+
+authRouter.post('/complete-buyer-profile', async (req: Request, res: Response) => {
+  const parsed = completeProfileSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please complete all required fields and upload all required documents.',
+      errors: parsed.error.flatten().fieldErrors
+    });
+  }
+  const body = parsed.data;
+  const user = db.getUserByLogin(body.userId);
+  if (!user || user.role !== 'buyer') {
+    return res.status(404).json({ success: false, message: 'Buyer account not found. Please log in again.' });
+  }
+  if (user.verificationStatus === 'APPROVED') {
+    return res.status(409).json({ success: false, message: 'Your buyer account is already verified.' });
+  }
+  if (user.verificationStatus === 'PENDING' || user.status === 'PENDING_APPROVAL') {
+    return res.status(409).json({ success: false, message: 'Your application is already under review by admin.' });
+  }
+  let documents: Record<string, DocumentFile>;
+  try {
+    documents = {
+      companyRegistration: (await makeDocument('Company Registration Certificate', body.documents.companyRegistration, true)) as DocumentFile,
+      taxId: (await makeDocument('Tax ID (GST/VAT/EIN/TIN)', body.documents.taxId, true)) as DocumentFile,
+      directorPassport: (await makeDocument('Director / Owner Passport Copy', body.documents.directorPassport, true)) as DocumentFile,
+      iecCode: (await makeDocument('IEC Code (Import Export Code)', body.documents.iecCode, true)) as DocumentFile,
+      addressProof: (await makeDocument('Proof of Company Address', body.documents.addressProof, true)) as DocumentFile
+    };
+  } catch (err: any) {
+    return res.status(400).json({ success: false, message: err?.message || 'Document upload failed.' });
+  }
+
+  const updated = db.updateUser(user.id, {
+    companyName: body.companyName,
+    contactName: body.contactName,
+    email: body.email.toLowerCase(),
+    phone: body.phone,
+    country: body.country,
+    destinationPort: body.destinationPort,
+    status: 'PENDING_APPROVAL',
+    verificationStatus: 'PENDING',
+    registrationSource: user.registrationSource === 'OTP' || user.registrationSource === 'GOOGLE' ? user.registrationSource : 'SELF',
+    documents,
+    verificationReason: undefined,
+    approvedAt: undefined
+  });
+
+  res.json({
+    success: true,
+    message: 'Buyer profile submitted for verification. Admin will review your documents.',
+    user: updated ? toSessionUser(updated) : null
+  });
+});
+
 const registerBuyerSchema = z.object({
   userId: z.string().min(3, 'User ID must be at least 3 characters').max(40).trim(),
   password: z.string().min(6, 'Password must be at least 6 characters'),
@@ -302,6 +591,15 @@ authRouter.post('/login', (req: Request, res: Response) => {
       verificationReason: user.verificationReason
     }
   });
+});
+
+// GET /auth/profile/:userId - Current buyer profile / verification status (for the logged-in app)
+authRouter.get('/profile/:userId', (req: Request, res: Response) => {
+  const user = db.getUserById(req.params.userId);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'Account not found.' });
+  }
+  res.json({ success: true, user: toSessionUser(user) });
 });
 
 // Admin Auth verification (/auth/me)

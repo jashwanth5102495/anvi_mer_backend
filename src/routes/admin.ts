@@ -142,7 +142,7 @@ adminRouter.delete('/mobile-users/:id', (req: Request, res: Response) => {
 // GET /api/admin/buyer-applications - Buyer self-registration applications with KYC documents
 adminRouter.get('/buyer-applications', (req: Request, res: Response) => {
   const statusFilter = String(req.query.status || 'ALL').toUpperCase();
-  let buyers = db.getUsers('buyer');
+  let buyers = db.getUsers('buyer').filter(b => b.verificationStatus !== 'UNVERIFIED');
 
   if (statusFilter === 'PENDING') {
     buyers = buyers.filter(b => b.verificationStatus === 'PENDING' || b.status === 'PENDING_APPROVAL');

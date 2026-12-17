@@ -104,9 +104,10 @@ export interface MobileAppUser {
   mandiLocation?: string; // Specific APMC Mandi for farmers
   country?: string;
   status: 'ACTIVE' | 'SUSPENDED' | 'PENDING_APPROVAL' | 'REJECTED';
-  verificationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  verificationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'UNVERIFIED';
   verificationReason?: string;
-  registrationSource?: 'ADMIN' | 'SELF';
+  registrationSource?: 'ADMIN' | 'SELF' | 'OTP' | 'GOOGLE';
+  googleId?: string;
   documents?: Record<string, DocumentFile>;
   approvedAt?: string;
   assignedContainer?: string;
