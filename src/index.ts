@@ -86,6 +86,71 @@ app.use('/api/v1/farmer', farmerRouter);
 app.use('/api/v1/whatsapp', whatsappRouter);
 app.use('/api/v1/documents', documentsRouter);
 
+// Simple admin page to link WhatsApp sender number via QR code
+app.get('/admin/whatsapp', (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/html');
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RIVOO Admin - WhatsApp Link</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#0f172a; color:#f8fafc; display:flex; flex-direction:column; align-items:center; padding:24px; }
+  h1 { color:#fdba74; }
+  .card { background:#1e293b; border-radius:16px; padding:24px; max-width:420px; width:100%; text-align:center; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  button { background:#ea580c; color:#fff; border:none; padding:12px 20px; border-radius:10px; font-size:15px; font-weight:700; cursor:pointer; margin:8px; }
+  button:disabled { opacity:.6; cursor:not-allowed; }
+  img { width:280px; height:280px; margin:16px auto; border-radius:12px; background:#fff; padding:8px; }
+  .status { margin:12px 0; font-weight:600; }
+  .num { color:#34d399; }
+</style>
+</head>
+<body>
+  <h1>WhatsApp Sender Link</h1>
+  <div class="card">
+    <p>Link the sender WhatsApp number by scanning the QR code below with WhatsApp on the phone.</p>
+    <div class="status" id="status">Status: checking...</div>
+    <div id="qrwrap"></div>
+    <button id="gen" onclick="genQr()">Generate / Refresh QR</button>
+    <button onclick="disconnect()">Disconnect</button>
+    <p id="num" class="num"></p>
+  </div>
+<script>
+  async function refreshStatus() {
+    try {
+      const r = await fetch('/api/whatsapp/status');
+      const d = await r.json();
+      document.getElementById('status').textContent = 'Status: ' + (d.status || 'unknown');
+      if (d.connectedNumber) document.getElementById('num').textContent = 'Connected: +' + d.connectedNumber;
+      if (d.qrCode) showQr(d.qrCode);
+    } catch(e) { document.getElementById('status').textContent = 'Status: error'; }
+  }
+  function showQr(url) { document.getElementById('qrwrap').innerHTML = '<img src="' + url + '" alt="QR" />'; }
+  async function genQr() {
+    const btn = document.getElementById('gen'); btn.disabled = true;
+    try {
+      const r = await fetch('/api/whatsapp/qr', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ tenantId:'default' }) });
+      const d = await r.json();
+      if (d.qrCode) showQr(d.qrCode);
+      document.getElementById('status').textContent = 'Status: ' + (d.status || 'unknown');
+      if (d.connectedNumber) document.getElementById('num').textContent = 'Connected: +' + d.connectedNumber;
+    } catch(e) { alert('Failed to generate QR'); }
+    btn.disabled = false;
+  }
+  async function disconnect() {
+    await fetch('/api/whatsapp/disconnect', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ tenantId:'default' }) });
+    document.getElementById('qrwrap').innerHTML = '';
+    document.getElementById('num').textContent = '';
+    refreshStatus();
+  }
+  refreshStatus();
+  setInterval(refreshStatus, 5000);
+</script>
+</body>
+</html>`);
+});
+
 // Start Server
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[ANVI-BACKEND] Server listening on port ${PORT}`);

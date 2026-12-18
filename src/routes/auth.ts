@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { db } from '../data/db.js';
+import { whatsappService } from '../services/whatsapp.service.js';
 import { makeDocument } from '../utils/documents.js';
 import { DocumentFile } from '../types/index.js';
 
@@ -53,54 +54,10 @@ function phonesMatch(a: string, b: string) {
   return x.length >= 10 && y.length >= 10 && x.slice(-10) === y.slice(-10);
 }
 
-async function sendOtpSms(phone: string, code: string) {
-  const to = phone.startsWith('+') ? phone : `+${phone}`;
-  const apiKey = process.env.SENT_DM_API_KEY;
-  const templateId = process.env.SENT_DM_TEMPLATE_ID;
-  const codeParam = process.env.SENT_DM_CODE_PARAM || 'code';
-  // Prefer sent.dm when configured.
-  if (apiKey && templateId) {
-    try {
-      const res = await fetch('https://api.sent.dm/v3/messages', {
-        method: 'POST',
-        headers: {
-          'x-api-key': apiKey,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          to: [to],
-          template: {
-            id: templateId,
-            parameters: { [codeParam]: code }
-          },
-          channel: ['sms']
-        })
-      });
-      return res.ok;
-    } catch (e) {
-      return false;
-    }
-  }
-  // Fallback to Twilio if still configured.
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  const from = process.env.TWILIO_PHONE_NUMBER;
-  if (!sid || !token || !from) return false;
+async function sendOtpWhatsApp(phone: string, code: string) {
   try {
-    const body = new URLSearchParams({
-      To: to,
-      From: from,
-      Body: `Your Anvi Mercantile verification code is ${code}. It expires in 5 minutes.`
-    });
-    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
-        'Content-Type': 'application/x-www-form-urlencoded'
-      },
-      body: body.toString()
-    });
-    return res.ok;
+    const result = await whatsappService.sendMessage('default', phone, `Your Anvi Mercantile verification code is ${code}. It expires in 5 minutes.`);
+    return result.success;
   } catch (e) {
     return false;
   }
@@ -132,12 +89,11 @@ authRouter.post('/otp/send', async (req: Request, res: Response) => {
   }
   const code = String(Math.floor(10000 + Math.random() * 90000));
   otpStore.set(digits, { code, expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0 });
-  const smsSent = await sendOtpSms(`+${digits}`, code);
+  const waSent = await sendOtpWhatsApp(`+${digits}`, code);
   res.json({
     success: true,
-    smsSent,
-    message: smsSent ? 'OTP sent to your mobile number.' : 'OTP generated. SMS is not configured.',
-    ...(smsSent ? {} : { devCode: code })
+    smsSent: waSent,
+    message: waSent ? 'OTP sent to your WhatsApp number.' : 'OTP generated. WhatsApp is not connected.',
   });
 });
 
