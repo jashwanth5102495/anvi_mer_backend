@@ -9,6 +9,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
   WASocket,
+  fetchLatestBaileysVersion,
 } from '@whiskeysockets/baileys';
 import { db } from '../data/db.js';
 
@@ -104,11 +105,23 @@ class WhatsAppService {
     const sessionDir = this.getSessionDir(tenantId);
     const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
+    // Fetch the latest WhatsApp Web protocol version to avoid 405 (Method Not Allowed)
+    // rejections from outdated client versions.
+    let version: any;
+    try {
+      const v = await fetchLatestBaileysVersion();
+      version = v.version;
+      console.log(`[WhatsApp:${tenantId}] Using WA version:`, version);
+    } catch (e) {
+      console.warn(`[WhatsApp:${tenantId}] Could not fetch latest WA version, using default.`, e);
+    }
+
     const sock = makeWASocket({
       auth: state,
       logger: pino({ level: 'silent' }),
       browser: ['Anvi Mercantile B2B', 'Chrome', '1.0.0'],
       printQRInTerminal: false,
+      ...(version ? { version } : {}),
     });
 
     session.sock = sock;
