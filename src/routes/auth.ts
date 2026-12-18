@@ -54,13 +54,41 @@ function phonesMatch(a: string, b: string) {
 }
 
 async function sendOtpSms(phone: string, code: string) {
+  const to = phone.startsWith('+') ? phone : `+${phone}`;
+  const apiKey = process.env.SENT_DM_API_KEY;
+  const templateId = process.env.SENT_DM_TEMPLATE_ID;
+  const codeParam = process.env.SENT_DM_CODE_PARAM || 'code';
+  // Prefer sent.dm when configured.
+  if (apiKey && templateId) {
+    try {
+      const res = await fetch('https://api.sent.dm/v3/messages', {
+        method: 'POST',
+        headers: {
+          'x-api-key': apiKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          to: [to],
+          template: {
+            id: templateId,
+            parameters: { [codeParam]: code }
+          },
+          channel: ['sms']
+        })
+      });
+      return res.ok;
+    } catch (e) {
+      return false;
+    }
+  }
+  // Fallback to Twilio if still configured.
   const sid = process.env.TWILIO_ACCOUNT_SID;
   const token = process.env.TWILIO_AUTH_TOKEN;
   const from = process.env.TWILIO_PHONE_NUMBER;
   if (!sid || !token || !from) return false;
   try {
     const body = new URLSearchParams({
-      To: phone.startsWith('+') ? phone : `+${phone}`,
+      To: to,
       From: from,
       Body: `Your Anvi Mercantile verification code is ${code}. It expires in 5 minutes.`
     });
@@ -94,7 +122,7 @@ function uniqueUserId(base: string) {
 }
 
 // POST /auth/otp/send - Send a login OTP to a mobile number
-// If Twilio env vars are configured, the code is sent by SMS.
+// If SMS provider env vars are configured, the code is sent by SMS.
 // Otherwise the code is returned in the response so the app can show it.
 authRouter.post('/otp/send', async (req: Request, res: Response) => {
   const phoneRaw = String(req.body?.phone || '').trim();
@@ -102,7 +130,7 @@ authRouter.post('/otp/send', async (req: Request, res: Response) => {
   if (digits.length < 8 || digits.length > 15) {
     return res.status(400).json({ success: false, message: 'Please enter a valid mobile number.' });
   }
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = String(Math.floor(10000 + Math.random() * 90000));
   otpStore.set(digits, { code, expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0 });
   const smsSent = await sendOtpSms(`+${digits}`, code);
   res.json({
