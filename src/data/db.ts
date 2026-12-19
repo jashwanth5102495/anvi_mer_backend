@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import pg from 'pg';
-import { Commodity, ContainerTracking, OrderRequest, MobileAppUser, FarmerListing, AdminMobileStats, DocumentFile } from '../types/index.js';
+import { Commodity, ContainerTracking, OrderRequest, MobileAppUser, FarmerListing, SpecialProduct, AdminMobileStats, DocumentFile } from '../types/index.js';
 
 const { Pool } = pg;
 const __filename = fileURLToPath(import.meta.url);
@@ -33,6 +33,7 @@ interface DatabaseSchema {
   users: MobileAppUser[];
   commodities: Commodity[];
   farmerListings: FarmerListing[];
+  specialProducts: SpecialProduct[];
   orders: OrderRequest[];
   containers: Record<string, ContainerTracking>;
 }
@@ -271,6 +272,45 @@ const INITIAL_USERS: MobileAppUser[] = [];
 
 const INITIAL_FARMER_LISTINGS: FarmerListing[] = [];
 
+const INITIAL_SPECIAL_PRODUCTS: SpecialProduct[] = [
+  {
+    id: 'sona-masoori-steam', grade: 'Grade 1', name: 'Sona Masoori Steam', code: 'SMS-STM',
+    grainLength: '5.20 mm', purity: '95%+', moisture: '≤ 12.5%', broken: '≤ 1.0%',
+    description: 'Premium, long-grain, lightweight and versatile — ideal for export.',
+    image: 'Sona Masoori Steam.webp'
+  },
+  {
+    id: 'sona-masoori-raw-aged', grade: 'Grade 2', name: '1 year old Raw Sona Masoori', code: 'SMS-RAW-1YR',
+    grainLength: '5.20 mm', purity: '96%+', moisture: '≤ 11.5%', broken: '≤ 1.0%',
+    description: 'Naturally aged 12+ months in monitored silos. Non-sticky, authentic sweet taste.',
+    image: 'Raw Sona Masoori.webp'
+  },
+  {
+    id: 'sona-masoori-boiled', grade: 'Grade 3', name: 'Boiled Sona Masoori', code: 'SMS-BLD',
+    grainLength: '5.15 mm', purity: '94%+', moisture: '≤ 12.0%', broken: '≤ 1.0%',
+    description: 'Nutritive parboiled golden grains, firm texture with high volumetric yield.',
+    image: 'Boiled Sona.webp'
+  },
+  {
+    id: 'hmt-sona-raw-aged', grade: 'Grade 4', name: '1 year old HMT Sona Raw', code: 'HMT-RAW-1YR',
+    grainLength: '5.40 mm', purity: '96%+', moisture: '≤ 11.5%', broken: '≤ 1.0%',
+    description: 'Super-slender heirloom HMT variety aged 1 year. Distinct pearl-sheen and delicate texture.',
+    image: 'HMT Sona Raw.webp'
+  },
+  {
+    id: 'kolam-steam', grade: 'Grade 5', name: 'Kolam Steam', code: 'KLM-STM',
+    grainLength: '4.90 mm', purity: '93%+', moisture: '≤ 12.5%', broken: '≤ 1.5%',
+    description: 'Silky smooth small-to-medium grains with steam-white polish. Non-greasy fluffy cooking.',
+    image: 'Kolam Steam.webp'
+  },
+  {
+    id: 'custom-mill-spec', grade: 'Grade 6', name: 'Custom Mill Specification', code: 'CUSTOM-OEM',
+    grainLength: 'Custom Specs', purity: 'Up to 98%', moisture: 'Tailored', broken: '1% - 5%',
+    description: 'Customized polish, single/double sortex clean, private label packaging (5kg–50kg BOPP).',
+    image: 'Custom Mill Specification.webp'
+  }
+];
+
 
 const INITIAL_CONTAINERS: Record<string, ContainerTracking> = {};
 
@@ -303,6 +343,12 @@ class DatabaseService {
         );
 
         CREATE TABLE IF NOT EXISTS anvi_farmer_listings (
+          id VARCHAR(100) PRIMARY KEY,
+          data JSONB NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS anvi_special_products (
           id VARCHAR(100) PRIMARY KEY,
           data JSONB NOT NULL,
           created_at TIMESTAMPTZ DEFAULT NOW()
@@ -345,6 +391,21 @@ class DatabaseService {
         }
       }
 
+      // Read persistent special products from PostgreSQL
+      const specialRes = await client.query('SELECT data FROM anvi_special_products ORDER BY created_at ASC');
+      if (specialRes.rows.length > 0) {
+        console.log(`[DB] Loaded ${specialRes.rows.length} special products from PostgreSQL`);
+        this.data.specialProducts = specialRes.rows.map(r => r.data);
+        this.saveData();
+      } else {
+        for (const sp of this.data.specialProducts) {
+          await client.query(
+            'INSERT INTO anvi_special_products (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING',
+            [sp.id, JSON.stringify(sp)]
+          );
+        }
+      }
+
       // Read persistent orders from PostgreSQL
       const orderRes = await client.query('SELECT data FROM anvi_orders ORDER BY created_at DESC');
       if (orderRes.rows.length > 0) {
@@ -380,6 +441,7 @@ class DatabaseService {
           users: parsed.users || INITIAL_USERS,
           commodities: parsed.commodities || INITIAL_COMMODITIES,
           farmerListings: parsed.farmerListings || INITIAL_FARMER_LISTINGS,
+          specialProducts: parsed.specialProducts || INITIAL_SPECIAL_PRODUCTS,
           orders: parsed.orders || [],
           containers: parsed.containers || INITIAL_CONTAINERS
         };
@@ -393,6 +455,7 @@ class DatabaseService {
       users: INITIAL_USERS,
       commodities: INITIAL_COMMODITIES,
       farmerListings: INITIAL_FARMER_LISTINGS,
+      specialProducts: INITIAL_SPECIAL_PRODUCTS,
       orders: [],
       containers: INITIAL_CONTAINERS
     };
@@ -577,6 +640,82 @@ class DatabaseService {
     return false;
   }
 
+  // --- SPECIAL PRODUCTS OPERATIONS ---
+  public getSpecialProducts(): SpecialProduct[] {
+    return this.data.specialProducts;
+  }
+
+  // Add any of the 6 default rice grades that are missing (by id).
+  public seedSpecialDefaults(): SpecialProduct[] {
+    let changed = false;
+    for (const def of INITIAL_SPECIAL_PRODUCTS) {
+      if (!this.data.specialProducts.some((p) => p.id === def.id)) {
+        const item: SpecialProduct = { ...def, createdAt: new Date().toISOString() };
+        this.data.specialProducts.push(item);
+        changed = true;
+        if (pool && pgConnected) {
+          pool.query(
+            'INSERT INTO anvi_special_products (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING',
+            [item.id, JSON.stringify(item)]
+          ).catch(err => console.error('[DB] Postgres seed special product error:', err));
+        }
+      }
+    }
+    if (changed) this.saveData();
+    return this.data.specialProducts;
+  }
+
+  public createSpecialProduct(product: Omit<SpecialProduct, 'id' | 'createdAt' | 'updatedAt'>): SpecialProduct {
+    const newProduct: SpecialProduct = {
+      id: `special_${Date.now()}`,
+      ...product,
+      createdAt: new Date().toISOString()
+    };
+    this.data.specialProducts.push(newProduct);
+    this.saveData();
+    if (pool && pgConnected) {
+      pool.query(
+        'INSERT INTO anvi_special_products (id, data) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET data = $2',
+        [newProduct.id, JSON.stringify(newProduct)]
+      ).catch(err => console.error('[DB] Postgres insert special product error:', err));
+    }
+    return newProduct;
+  }
+
+  public updateSpecialProduct(id: string, updates: Partial<SpecialProduct>): SpecialProduct | null {
+    const idx = this.data.specialProducts.findIndex(p => p.id === id);
+    if (idx === -1) return null;
+    const updated: SpecialProduct = {
+      ...this.data.specialProducts[idx],
+      ...updates,
+      id,
+      updatedAt: new Date().toISOString()
+    };
+    this.data.specialProducts[idx] = updated;
+    this.saveData();
+    if (pool && pgConnected) {
+      pool.query(
+        'INSERT INTO anvi_special_products (id, data) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET data = $2',
+        [updated.id, JSON.stringify(updated)]
+      ).catch(err => console.error('[DB] Postgres update special product error:', err));
+    }
+    return updated;
+  }
+
+  public deleteSpecialProduct(id: string): boolean {
+    const prevLen = this.data.specialProducts.length;
+    this.data.specialProducts = this.data.specialProducts.filter(p => p.id !== id);
+    if (this.data.specialProducts.length !== prevLen) {
+      this.saveData();
+      if (pool && pgConnected) {
+        pool.query('DELETE FROM anvi_special_products WHERE id = $1', [id])
+          .catch(err => console.error('[DB] Postgres delete special product error:', err));
+      }
+      return true;
+    }
+    return false;
+  }
+
   // --- ORDER OPERATIONS ---
   public getOrders(): OrderRequest[] {
     return this.data.orders;
@@ -636,9 +775,15 @@ class DatabaseService {
       }
     }
     for (const order of this.data.orders) {
-      if (!order.documents) continue;
-      for (const key of Object.keys(order.documents)) {
-        if (order.documents[key]?.id === docId) return order.documents[key];
+      if (order.documents) {
+        for (const key of Object.keys(order.documents)) {
+          if (order.documents[key]?.id === docId) return order.documents[key];
+        }
+      }
+      if (order.paymentDocuments) {
+        for (const key of Object.keys(order.paymentDocuments)) {
+          if (order.paymentDocuments[key]?.id === docId) return order.paymentDocuments[key];
+        }
       }
     }
     return undefined;

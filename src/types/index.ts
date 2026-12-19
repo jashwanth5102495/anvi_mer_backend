@@ -84,6 +84,11 @@ export interface OrderRequest {
   deliveryContact?: string;
   buyerNotes?: string;
   documents?: Record<string, DocumentFile>;
+  paymentStatus?: 'PENDING' | 'SUBMITTED' | 'VERIFIED';
+  paymentDocuments?: Record<string, DocumentFile>;
+  paymentReference?: string;
+  paymentSubmittedAt?: string;
+  paymentVerifiedAt?: string;
   confirmedAt?: string;
   rejectionReason?: string;
   stageIndex?: number;
@@ -141,6 +146,21 @@ export interface FarmerListing {
   status: 'Available' | 'Sold' | 'Under Inspection';
   rfqCount: number;
   createdAt: string;
+}
+
+export interface SpecialProduct {
+  id: string;
+  grade: string;
+  name: string;
+  code: string;
+  grainLength: string;
+  purity: string;
+  moisture: string;
+  broken: string;
+  description: string;
+  image: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface AdminMobileStats {

@@ -41,7 +41,10 @@ const createOrderSchema = z.object({
   incoterms: z.string().optional(),
   demurrageTerms: z.string().optional(),
   jurisdiction: z.string().optional(),
-  orderDocuments: z.record(z.any()).optional()
+  orderDocuments: z.record(z.any()).optional(),
+  status: z.string().optional(),
+  paymentStatus: z.string().optional(),
+  paymentReference: z.string().optional()
 });
 
 const REQUIRED_ORDER_FIELDS: Array<{ key: keyof typeof orderFieldLabels; label: string }> = [
@@ -162,7 +165,8 @@ ordersRouter.post('/', async (req: Request, res: Response) => {
     contactEmail: orderData.contactEmail || 'orders@anvimercantile.com',
     contactPhone: orderData.contactPhone || '+971 50 884 1029',
     totalAmount: orderData.totalAmount || 101.00,
-    status: 'PENDING_REVIEW'
+    status: orderData.status === 'PAYMENT_PENDING' ? 'PAYMENT_PENDING' : 'PENDING_REVIEW',
+    paymentStatus: orderData.paymentStatus || (orderData.status === 'PAYMENT_PENDING' ? 'PENDING' : undefined)
   } as any);
 
   // Dispatch automated WhatsApp alert to +91 8328246413
@@ -194,10 +198,80 @@ ordersRouter.get('/:id', (req: Request, res: Response) => {
   });
 });
 
+// POST /:id/payment-proof - Buyer uploads bank transfer screenshot / payment slip
+ordersRouter.post('/:id/payment-proof', async (req: Request, res: Response) => {
+  const order = db.getOrders().find((o) => o.id === req.params.id || o.orderId === req.params.id);
+  if (!order) {
+    return res.status(404).json({ success: false, message: 'Order not found' });
+  }
+
+  const files = Array.isArray(req.body?.files) ? req.body.files : [];
+  if (files.length === 0) {
+    return res.status(400).json({ success: false, message: 'Attach at least one payment screenshot or payment slip.' });
+  }
+  if (files.length > 6) {
+    return res.status(400).json({ success: false, message: 'You can attach up to 6 files.' });
+  }
+
+  try {
+    const paymentDocuments: Record<string, any> = {};
+    for (let i = 0; i < files.length; i += 1) {
+      const doc = await makeDocument(`Payment Proof ${i + 1}`, files[i], true);
+      if (doc) paymentDocuments[`paymentProof_${Date.now()}_${i}`] = doc;
+    }
+    const updated = db.updateOrder(order.id, {
+      paymentDocuments,
+      paymentStatus: 'SUBMITTED',
+      status: 'PAYMENT_SUBMITTED',
+      paymentSubmittedAt: new Date().toISOString(),
+      paymentReference: String(req.body?.reference || order.paymentReference || '').trim()
+    });
+    return res.json({
+      success: true,
+      message: 'Payment proof submitted. Admin will verify your payment.',
+      data: sanitizeOrder(updated as any)
+    });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, message: err?.message || 'Payment proof upload failed.' });
+  }
+});
+
+// PUT /:id/payment/verify - Admin verifies payment and starts the order
+ordersRouter.put('/:id/payment/verify', (req: Request, res: Response) => {
+  const order = db.getOrders().find((o) => o.id === req.params.id || o.orderId === req.params.id);
+  if (!order) {
+    return res.status(404).json({ success: false, message: 'Order not found' });
+  }
+  const updated = db.updateOrder(order.id, {
+    paymentStatus: 'VERIFIED',
+    paymentVerifiedAt: new Date().toISOString(),
+    status: 'CONFIRMED',
+    stageIndex: 0,
+    confirmedAt: new Date().toISOString(),
+    rejectionReason: undefined
+  } as any);
+  return res.json({
+    success: true,
+    message: `Payment verified for order "${order.id}". Order started.`,
+    data: sanitizeOrder(updated as any)
+  });
+});
+
 // PUT /:id/status - Update order status (Approve proforma, confirm procurement, dispatch, etc.)
 ordersRouter.put('/:id/status', (req: Request, res: Response) => {
   const { status, rejectionReason, stageIndex, stage } = req.body;
-  const allowed = ['PENDING_REVIEW', 'PROFORMA_ISSUED', 'CONFIRMED', 'DISPATCHED', 'CANCELLED'];
+  const allowed = ['PAYMENT_PENDING', 'PAYMENT_SUBMITTED', 'PENDING_REVIEW', 'PROFORMA_ISSUED', 'CONFIRMED', 'DISPATCHED', 'CANCELLED'];
+
+  const existingOrder = db.getOrders().find((o) => o.id === req.params.id || o.orderId === req.params.id);
+  if (existingOrder && existingOrder.paymentStatus && existingOrder.paymentStatus !== 'VERIFIED') {
+    const isPaymentStatusOnly = status === 'PAYMENT_PENDING' || status === 'PAYMENT_SUBMITTED' || status === 'CANCELLED';
+    if (!isPaymentStatusOnly) {
+      return res.status(400).json({
+        success: false,
+        message: 'Verify the buyer payment first, then start the order status.'
+      });
+    }
+  }
 
   const updates: any = {};
   if (typeof stageIndex === 'number') {

@@ -90,9 +90,9 @@ export function sanitizeDocuments(docs?: Record<string, DocumentFile>) {
   return out;
 }
 
-export function sanitizeOrder<T extends { documents?: Record<string, DocumentFile> }>(order: T) {
-  const { documents, ...rest } = order;
-  return { ...rest, documents: sanitizeDocuments(documents) };
+export function sanitizeOrder<T extends { documents?: Record<string, DocumentFile>; paymentDocuments?: Record<string, DocumentFile> }>(order: T) {
+  const { documents, paymentDocuments, ...rest } = order;
+  return { ...rest, documents: sanitizeDocuments(documents), paymentDocuments: sanitizeDocuments(paymentDocuments) };
 }
 
 export function sanitizeUser<T extends { password?: string; documents?: Record<string, DocumentFile> }>(user: T) {
